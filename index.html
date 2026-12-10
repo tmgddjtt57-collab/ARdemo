@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>のとのおと AR</title>
+<script type="module" src="https://cdn.jsdelivr.net/npm/@google/model-viewer@4.4.0/dist/model-viewer.min.js"
+  integrity="sha384-wjsPzEO+lXOf7d9csIDfAQpPt2OKuUU3m0K9qsdKIuzX4N8czSF6hdh23eAbZa3p" crossorigin="anonymous"></script>
+<style>
+  html, body { margin: 0; height: 100%; background: #fff; color: #222; font-family: "BIZ UDPGothic", sans-serif; }
+  body { display: flex; flex-direction: column; height: 100dvh; }
+  header { text-align: center; padding: 14px 0 4px; }
+  header h1 { margin: 0; font-size: 22px; color: #1f3a5f; }
+  header p { margin: 4px 0 0; font-size: 13px; color: #666; }
+  model-viewer { flex: 1; width: 100%; min-height: 0; --poster-color: #fff; }
+  .motions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px;
+             padding: 8px 10px calc(14px + env(safe-area-inset-bottom)); }
+  .motions button { font: inherit; font-size: 14px; color: #1f3a5f; background: #fff; border: 1px solid #1f3a5f;
+                    border-radius: 999px; padding: 8px 13px; }
+  .motions button[aria-pressed="true"] { color: #fff; background: #1f3a5f; }
+  #ar { position: absolute; left: 50%; bottom: 8px; transform: translateX(-50%); white-space: nowrap;
+        font: inherit; font-size: 16px; color: #fff; background: #c4562f; border: 0; border-radius: 999px; padding: 13px 28px; }
+  /* AndroidのAR中は、画面の下にもボタンを重ねる */
+  model-viewer .motions { position: absolute; left: 0; right: 0; bottom: 0; display: none; }
+  model-viewer[ar-status="session-started"] .motions { display: flex; }
+</style>
+</head>
+<body>
+<header>
+  <h1>のとのおと AR</h1>
+  <p>ボタンで動きを選べます。指でぐるっと回して見られます</p>
+  <p><a href="ar.html" style="color:#c4562f">▶ カメラでのとんを呼ぶ</a>　<a href="free.html" style="color:#c4562f">▶ 島で自由に遊ぶ</a></p>
+</header>
+<model-viewer src="chara.glb" ios-src="ios/stand.usdz" alt="のとのおとのキャラクターの3Dモデル"
+  ar ar-modes="webxr scene-viewer quick-look" ar-scale="auto"
+  autoplay animation-name="stand" camera-controls camera-orbit="0deg 82deg 118%" max-camera-orbit="auto auto 320%"
+  shadow-intensity="1" interaction-prompt="none" tone-mapping="none">
+  <button slot="ar-button" id="ar" type="button">目の前に呼び出す</button>
+  <nav class="motions" aria-label="動き（AR中）"></nav>
+</model-viewer>
+<nav class="motions" aria-label="動き"></nav>
+<script src="motions.js"></script>
+<script type="module">
+  const viewer = document.querySelector('model-viewer');
+
+  async function choose(motion) {
+    viewer.setAttribute('animation-name', motion.key);
+    viewer.setAttribute('camera-orbit', motion.orbit);
+    viewer.setAttribute('camera-target', motion.target);
+    // iPhoneのARは1ファイルに1つの動きなので、選んだ動きのファイルに差し替える
+    viewer.setAttribute('ios-src', motion.key === 'all' ? 'chara.usdz' : `ios/${motion.key}.usdz`);
+    for (const button of document.querySelectorAll('.motions button')) {
+      button.setAttribute('aria-pressed', button.dataset.key === motion.key);
+    }
+    await viewer.updateComplete;
+    viewer.currentTime = 0;
+    viewer.play?.();
+  }
+
+  for (const row of document.querySelectorAll('.motions')) {
+    for (const motion of window.MOTIONS) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = motion.label;
+      button.dataset.key = motion.key;
+      button.setAttribute('aria-pressed', motion.key === 'stand');
+      button.addEventListener('click', () => choose(motion));
+      row.append(button);
+    }
+    // ARでボタンを押したときに、キャラの置き場所が動かないようにする
+    row.addEventListener('beforexrselect', event => event.preventDefault());
+  }
+
+  // 動きが重い端末でも表示の解像度を落とさない（線をくっきり見せる）
+  await customElements.whenDefined('model-viewer');
+  customElements.get('model-viewer').minimumRenderScale = 1;
+</script>
+</body>
+</html>

@@ -1,0 +1,218 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>のとんAR</title>
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+  }
+}
+</script>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #000; color: #1f3a5f;
+               font-family: "BIZ UDPGothic", sans-serif; -webkit-user-select: none; user-select: none; }
+  [hidden] { display: none !important; }
+  video, #layer { position: fixed; inset: 0; width: 100%; height: 100%; }
+  video { object-fit: cover; }
+  #layer canvas { display: block; touch-action: none; }
+  #bubble { position: fixed; left: 0; top: 0; z-index: 2; padding: 7px 14px; font-size: 15px; white-space: nowrap;
+            background: #fff; border: 2px solid #1f3a5f; border-radius: 18px; pointer-events: none; }
+  #bubble::after { content: ""; position: absolute; left: calc(50% - 6px); bottom: -7px; width: 10px; height: 10px;
+                   background: #fff; border: solid #1f3a5f; border-width: 0 2px 2px 0; transform: rotate(45deg); }
+  #start { position: fixed; inset: 0; z-index: 10; background: #fff; display: flex; flex-direction: column;
+           align-items: center; justify-content: center; padding: 24px; text-align: center; line-height: 1.8; }
+  #start h1 { margin: 0 0 8px; }
+  #start .note { font-size: 13px; color: #666; max-width: 24em; }
+  #start a { color: #1f3a5f; font-size: 14px; }
+  button { font: inherit; border: 0; border-radius: 999px; background: #c4562f; color: #fff; padding: 14px 30px; }
+  #hint { position: fixed; z-index: 3; left: 12px; right: 12px; top: calc(12px + env(safe-area-inset-top)); padding: 8px;
+          border-radius: 8px; background: rgba(0, 0, 0, .55); color: #fff; font-size: 13px; text-align: center; }
+  #recall { position: fixed; z-index: 3; left: 50%; bottom: calc(20px + env(safe-area-inset-bottom));
+            transform: translateX(-50%); white-space: nowrap; }
+</style>
+</head>
+<body>
+<video id="camera" playsinline muted autoplay></video>
+<div id="layer"></div>
+<div id="bubble" hidden></div>
+<div id="start">
+  <h1>のとんAR</h1>
+  <p>ボタンを押してカメラを向けると、<br>のとんがあらわれて動き回ります。</p>
+  <button id="startButton" type="button" disabled>読み込み中…</button>
+  <p class="note" id="message">カメラの映像は、この端末の画面に映すだけで、送ったり保存したりしません。
+    LINEやInstagramの中で開くと動かないことがあります。SafariかChromeで開いてください。</p>
+  <p><a href="free.html">カメラを使わずに、島で遊ぶ</a></p>
+</div>
+<div id="hint" hidden>のとんをタップするとあいさつします。2本指で大きさが変わります</div>
+<button id="recall" type="button" hidden>のとんをここに呼ぶ</button>
+
+<script type="module">
+import * as THREE from 'three';
+import { createNoton, loadSettings } from './noton.js';
+
+const $ = id => document.getElementById(id);
+const video = $('camera'), bubble = $('bubble'), startButton = $('startButton'), message = $('message');
+const fail = text => error => { startButton.hidden = true; message.textContent = text; throw error; };
+const S = await loadSettings().catch(fail('free-settings.js の書き方に誤りがあります'));
+
+// ================= 画面 =================
+const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });  // 背景は透明にして、カメラ映像を見せる
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+$('layer').append(renderer.domElement);
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(S.arFov, 1, 0.05, 40);
+function fit() {
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.fov = camera.aspect < 1 ? S.arFov : S.arFov * 0.72;  // 横向きは縦の画角が狭い
+  camera.updateProjectionMatrix();
+}
+window.addEventListener('resize', fit);
+fit();
+
+// ================= のとん =================
+const place = new THREE.Group();  // のとんが歩き回る場所
+scene.add(place);
+let size = 1;                     // のとんの大きさ（1=高さ40cm）
+const noton = await createNoton({
+  S,
+  places: S.arPlaces,
+  area: { x: [-0.2, 0.2], z: [-0.45, 0.15], radius: 0.5 },  // 縦持ちの画面からはみ出さない幅
+  start: [0, 0.1],
+  viewerYaw: pos => {  // スマホのある方向（歩き回る場所から見た角度）
+    const eye = place.worldToLocal(camera.position.clone());
+    return Math.atan2(eye.x - pos.x, eye.z - pos.z);
+  },
+}).catch(fail('読み込めませんでした。通信を確かめて、開き直してください'));
+place.add(noton.object);
+
+// 小さくするときは歩く範囲も一緒に縮める。大きくするときは、画面の外に出ないように範囲はそのまま
+function resize(next) {
+  size = THREE.MathUtils.clamp(next, 0.4, 2.2);
+  place.scale.setScalar(Math.min(size, 1));
+  noton.setSize(size / place.scale.x);
+}
+resize(S.arSize);
+
+// いまスマホが向いている先に、のとんの場所を置き直す
+function recall() {
+  const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion);
+  const up = new THREE.Vector3(0, 1, 0).applyQuaternion(camera.quaternion);
+  // 真下や真上を向いていても、体の向いているほうが分かるように、画面の上方向も使う
+  const heading = Math.atan2(forward.x - up.x * forward.y, forward.z - up.z * forward.y);
+  const pitch = THREE.MathUtils.clamp(Math.asin(THREE.MathUtils.clamp(forward.y, -1, 1)), -1.1, 0.15);
+  const flat = Math.cos(pitch) * S.arDistance;
+  place.position.set(Math.sin(heading) * flat, Math.sin(pitch) * S.arDistance - 0.3 * size, Math.cos(heading) * flat);
+  place.rotation.y = heading + Math.PI;  // のとんの正面を、こちらに向ける
+}
+recall();
+
+// ================= スマホの傾き（のとんを部屋の同じ場所にとどめる） =================
+let tilt = null, placedByTilt = false;
+const screenTurn = new THREE.Quaternion(), lookOut = new THREE.Quaternion(-Math.SQRT1_2, 0, 0, Math.SQRT1_2);
+const zAxis = new THREE.Vector3(0, 0, 1);
+function applyTilt() {
+  if (!tilt) return;
+  const rad = THREE.MathUtils.degToRad;
+  const turned = rad(window.screen.orientation?.angle ?? window.orientation ?? 0);
+  camera.quaternion.setFromEuler(new THREE.Euler(rad(tilt.beta), rad(tilt.alpha), -rad(tilt.gamma), 'YXZ'))
+    .multiply(lookOut).multiply(screenTurn.setFromAxisAngle(zAxis, -turned));
+  if (!placedByTilt) { recall(); placedByTilt = true; }
+}
+window.addEventListener('deviceorientation', event => { if (event.beta !== null) tilt = event; });
+
+// ================= 描く =================
+function onScreen(height) {  // のとんの足元から height の高さが、画面のどこか
+  const p = place.localToWorld(new THREE.Vector3(noton.pos.x, height * noton.size, noton.pos.z)).project(camera);
+  return { x: (p.x + 1) / 2 * window.innerWidth, y: (1 - p.y) / 2 * window.innerHeight, seen: p.z < 1 };
+}
+
+function render() {
+  applyTilt();
+  camera.updateMatrixWorld();
+  place.updateMatrixWorld();
+  renderer.render(scene, camera);
+  const head = onScreen(0.45 + noton.lift);
+  bubble.hidden = !noton.speech || !head.seen;
+  if (!bubble.hidden) {
+    bubble.textContent = noton.speech;
+    const w = bubble.offsetWidth, h = bubble.offsetHeight;
+    bubble.style.transform =
+      `translate(${THREE.MathUtils.clamp(head.x - w / 2, 4, window.innerWidth - w - 4)}px, ${Math.max(head.y - h - 6, 4)}px)`;
+  }
+}
+
+// ================= 指の操作（タップ=あいさつ、2本指=大きさ） =================
+const fingers = new Map();
+let pinch = null, tap = null;
+const canvas = renderer.domElement;
+const spread = () => { const [a, b] = [...fingers.values()]; return Math.hypot(a[0] - b[0], a[1] - b[1]); };
+canvas.addEventListener('pointerdown', event => {
+  fingers.set(event.pointerId, [event.clientX, event.clientY]);
+  tap = fingers.size === 1 ? [event.clientX, event.clientY] : null;
+  if (fingers.size === 2) pinch = { spread: spread(), size };
+});
+canvas.addEventListener('pointermove', event => {
+  if (!fingers.has(event.pointerId)) return;
+  fingers.set(event.pointerId, [event.clientX, event.clientY]);
+  if (fingers.size === 2 && pinch) resize(pinch.size * spread() / pinch.spread);
+});
+function release(event) {
+  fingers.delete(event.pointerId);
+  if (fingers.size < 2) pinch = null;
+  if (event.type !== 'pointerup' || !tap || Math.hypot(event.clientX - tap[0], event.clientY - tap[1]) > 10) return;
+  const middle = onScreen(0.2);
+  const tall = Math.abs(onScreen(0.4).y - onScreen(0).y);  // 画面上の背の高さ
+  if (middle.seen && Math.hypot(event.clientX - middle.x, event.clientY - middle.y) < Math.max(44, tall * 0.6)) noton.greet();
+}
+canvas.addEventListener('pointerup', release);
+canvas.addEventListener('pointercancel', release);
+document.addEventListener('gesturestart', event => event.preventDefault());  // iPhoneの画面拡大を止める
+
+// ================= カメラを起動 =================
+let running = false;
+const timeSource = new THREE.Clock();
+function tick() {
+  const dt = Math.min(timeSource.getDelta(), 0.05);
+  noton.update(dt);
+  render();
+}
+
+async function start() {
+  startButton.disabled = true;
+  // iPhoneは傾きの使用にも許可が要る。ボタンを押した直後に尋ねる必要がある
+  const askTilt = window.DeviceOrientationEvent?.requestPermission?.().catch(() => 'denied');
+  try {
+    if (!navigator.mediaDevices?.getUserMedia) throw new Error('no camera api');
+    video.srcObject = await navigator.mediaDevices.getUserMedia(
+      { audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } } });
+    await video.play();
+  } catch (error) {
+    console.warn(error);
+    startButton.disabled = false;
+    message.textContent = 'カメラを起動できませんでした。ブラウザの設定でカメラを許可してから、開き直してください。';
+    return;
+  }
+  await askTilt;
+  $('start').hidden = true;
+  $('hint').hidden = false;
+  $('recall').hidden = false;
+  setTimeout(() => { $('hint').hidden = true; }, 7000);
+  placedByTilt = false;
+  running = true;
+  timeSource.getDelta();
+  renderer.setAnimationLoop(tick);
+}
+startButton.addEventListener('click', start);
+$('recall').addEventListener('click', recall);
+startButton.disabled = false;
+startButton.textContent = 'カメラを起動する';
+// 動作確認用
+window.notonAR = { noton, camera, place, tick, render, resize, onScreen, get running() { return running; } };
+</script>
+</body>
+</html>
