@@ -1,4 +1,5 @@
 // のとんが自由に動くときの設定。ここを書き換えて保存し、ページを再読み込みすると変わります。
+// のとんの語尾は「のと」です。セリフを足すときも「〜のと」で終えてください。
 window.SETTINGS = {
   tempo: 1.2,            // 動作の早回し（1=ふつう、大きいほどきびきび）
   walkSpeed: 0.27,       // 歩く速さ（1秒に進むメートル）
@@ -18,33 +19,35 @@ window.SETTINGS = {
   //   lines  … 話すことば
   places: [
     { name: '広場', weight: 3, at: [0, 0.35], face: 'camera',
-      acts: ['wave', 'dance', 'banzai', 'spin', 'jump', 'bow'], lines: ['見て見て！', 'こんにちは！', 'ふんふ〜ん♪'] },
+      acts: ['wave', 'dance', 'banzai', 'spin', 'jump', 'bow'], lines: ['見て見てのと！', 'こんにちはのと！', 'ふんふ〜んのと♪'] },
     { name: '花畑', weight: 2, at: [-0.33, 0.08], face: -50,
-      acts: ['jump', 'tilt', 'spin'], lines: ['お花、かわいいね', 'いいにおい…'] },
+      acts: ['jump', 'tilt', 'spin'], lines: ['お花、かわいいのと', 'いいにおいのと…'] },
     { name: '木かげ', weight: 2, at: [0.34, -0.2], face: 'camera',
-      acts: ['fan', 'jump', 'dance'], lines: ['ここ、すずしいね', 'まだまだ元気！'] },
+      acts: ['fan', 'jump', 'dance'], lines: ['ここ、すずしいのと', 'まだまだ元気のと！'] },
     { name: '灯台', weight: 1.5, at: [0, -0.45], face: 180,
-      acts: ['wave', 'banzai', 'jump'], lines: ['おーい！', '海、ひろいなあ'] },
+      acts: ['wave', 'banzai', 'jump'], lines: ['おーいのと！', '海、ひろいのと〜'] },
     { name: 'さんぽ', weight: 2, at: null, face: 'camera',
-      acts: ['jump', 'spin', 'banzai', 'tilt'], lines: ['いい天気だね', 'どこ行こうかな'] },
+      acts: ['jump', 'spin', 'banzai', 'tilt'], lines: ['いい天気のと', 'おさんぽのと〜'] },
   ],
   // ---- ここからカメラのページ（ar.html） ----
-  arDistance: 1.6,       // のとんが出る、スマホからの距離（メートル）
+  arHeight: 1.2,         // スマホを持つ高さ（床からのメートル）。床の位置は、これをもとに計算する
+  arDistance: 1.6,       // 床が写っていないとき（パソコンなど）に、のとんを浮かべる距離（メートル）
   arSize: 1,             // 大きさ（1=高さ40cm。2本指でも変えられる）
-  arFov: 62,             // 画角。スマホを回したとき、のとんが背景からずれるなら調整
+  arFov: 62,             // カメラに写る範囲の角度（映像の長い辺）。スマホを回したとき、
+                         // のとんがスマホについてくるなら小さく、背景より大きく動くなら大きくする
   arPlaces: [
     { name: 'まんなか', weight: 3, at: [0, 0.1], face: 'camera',
-      acts: ['wave', 'dance', 'banzai', 'spin', 'jump', 'bow'], lines: ['見て見て！', 'こんにちは！', 'ふんふ〜ん♪'] },
+      acts: ['wave', 'dance', 'banzai', 'spin', 'jump', 'bow'], lines: ['見て見てのと！', 'こんにちはのと！', 'ふんふ〜んのと♪'] },
     { name: '左のほう', weight: 2, at: [-0.19, -0.12], face: 'camera',
-      acts: ['jump', 'fan', 'tilt', 'spin'], lines: ['こっちこっち！', 'まだまだ元気！'] },
+      acts: ['jump', 'fan', 'tilt', 'spin'], lines: ['こっちこっちのと！', 'まだまだ元気のと！'] },
     { name: '右のほう', weight: 2, at: [0.19, -0.12], face: 'camera',
-      acts: ['spin', 'jump', 'banzai', 'tilt'], lines: ['ここだよ〜', 'いい感じ♪'] },
+      acts: ['spin', 'jump', 'banzai', 'tilt'], lines: ['ここにいるのと〜', 'いい感じのと♪'] },
     { name: 'おく', weight: 1.5, at: [0, -0.35], face: 'camera',
-      acts: ['wave', 'jump', 'dance'], lines: ['おーい！'] },
+      acts: ['wave', 'jump', 'dance'], lines: ['おーいのと！'] },
     { name: 'さんぽ', weight: 2, at: null, face: 'camera',
-      acts: ['jump', 'spin', 'banzai'], lines: ['どこ行こうかな'] },
+      acts: ['jump', 'spin', 'banzai'], lines: ['おさんぽのと〜'] },
   ],
 
-  walkLines: ['てくてく…', '♪', 'いそげ〜'],             // 移動しながら
-  tapLines: ['こんにちは！', 'なあに？', 'あそぼう！'],  // タップされたとき
+  walkLines: ['てくてくのと…', 'るんるんのと♪', 'いそぐのと〜'],         // 移動しながら
+  tapLines: ['こんにちはのと！', 'なあにのと？', 'あそぶのと！'],      // タップされたとき
 };

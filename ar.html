@@ -30,7 +30,8 @@
   #start a { color: #1f3a5f; font-size: 14px; }
   button { font: inherit; border: 0; border-radius: 999px; background: #c4562f; color: #fff; padding: 14px 30px; }
   #hint { position: fixed; z-index: 3; left: 12px; right: 12px; top: calc(12px + env(safe-area-inset-top)); padding: 8px;
-          border-radius: 8px; background: rgba(0, 0, 0, .55); color: #fff; font-size: 13px; text-align: center; }
+          border-radius: 8px; background: rgba(0, 0, 0, .55); color: #fff; font-size: 13px; text-align: center;
+          line-height: 1.6; max-width: 34em; margin: 0 auto; }
   #recall { position: fixed; z-index: 3; left: 50%; bottom: calc(20px + env(safe-area-inset-bottom));
             transform: translateX(-50%); white-space: nowrap; }
 </style>
@@ -41,13 +42,13 @@
 <div id="bubble" hidden></div>
 <div id="start">
   <h1>のとんAR</h1>
-  <p>ボタンを押してカメラを向けると、<br>のとんがあらわれて動き回ります。</p>
+  <p>ボタンを押して床を写すと、<br>のとんがあらわれて動き回ります。</p>
   <button id="startButton" type="button" disabled>読み込み中…</button>
   <p class="note" id="message">カメラの映像は、この端末の画面に映すだけで、送ったり保存したりしません。
     LINEやInstagramの中で開くと動かないことがあります。SafariかChromeで開いてください。</p>
   <p><a href="free.html">カメラを使わずに、島で遊ぶ</a></p>
 </div>
-<div id="hint" hidden>のとんをタップするとあいさつします。2本指で大きさが変わります</div>
+<div id="hint" hidden></div>
 <button id="recall" type="button" hidden>のとんをここに呼ぶ</button>
 
 <script type="module">
@@ -55,27 +56,41 @@ import * as THREE from 'three';
 import { createNoton, loadSettings } from './noton.js';
 
 const $ = id => document.getElementById(id);
-const video = $('camera'), bubble = $('bubble'), startButton = $('startButton'), message = $('message');
+const video = $('camera'), layer = $('layer'), bubble = $('bubble'), hint = $('hint');
+const startButton = $('startButton'), message = $('message');
 const fail = text => error => { startButton.hidden = true; message.textContent = text; throw error; };
 const S = await loadSettings().catch(fail('free-settings.js の書き方に誤りがあります'));
 
 // ================= 画面 =================
 const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });  // 背景は透明にして、カメラ映像を見せる
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-$('layer').append(renderer.domElement);
+layer.append(renderer.domElement);
 const scene = new THREE.Scene();
-const camera = new THREE.PerspectiveCamera(S.arFov, 1, 0.05, 40);
+const camera = new THREE.PerspectiveCamera(50, 1, 0.05, 40);
+
+// カメラ映像は、画面いっぱいに拡大して、はみ出た所を切って映している（object-fit: cover）。
+// 3Dの画角を「画面に見えている映像の範囲」に合わせないと、スマホを動かしたとき、のとんが背景からずれる。
+// 見えている範囲は、画面の形（縦長のスマホ・四角に近いiPad・横向き）と映像の形で変わるので、変わるたびに計算し直す
+const view = { w: 0, h: 0, key: '' };
 function fit() {
-  renderer.setSize(window.innerWidth, window.innerHeight);
-  camera.aspect = window.innerWidth / window.innerHeight;
-  camera.fov = camera.aspect < 1 ? S.arFov : S.arFov * 0.72;  // 横向きは縦の画角が狭い
+  const w = layer.clientWidth, h = layer.clientHeight;
+  let vw = video.videoWidth, vh = video.videoHeight;
+  const key = [w, h, vw, vh].join();
+  if (key === view.key || !w || !h) return;
+  Object.assign(view, { w, h, key });
+  if (!vw || !vh) [vw, vh] = [w, h];  // 映像の大きさが分かるまでは、画面と同じ形とみなす
+  const edge = Math.tan(THREE.MathUtils.degToRad(S.arFov / 2)) * vh / Math.max(vw, vh);  // 映像の上下の端まで
+  const shown = (h / vh) / Math.max(w / vw, h / vh);  // 映像の高さのうち、画面に見えている割合
+  camera.fov = THREE.MathUtils.radToDeg(2 * Math.atan(edge * shown));
+  camera.aspect = w / h;
   camera.updateProjectionMatrix();
+  renderer.setSize(w, h);
 }
-window.addEventListener('resize', fit);
 fit();
 
 // ================= のとん =================
-const place = new THREE.Group();  // のとんが歩き回る場所
+const place = new THREE.Group();  // のとんが歩き回る場所（床の上）
+place.visible = false;            // 床の位置が決まるまでは出さない
 scene.add(place);
 let size = 1;                     // のとんの大きさ（1=高さ40cm）
 const noton = await createNoton({
@@ -98,21 +113,38 @@ function resize(next) {
 }
 resize(S.arSize);
 
-// いまスマホが向いている先に、のとんの場所を置き直す
-function recall() {
+// ================= 床の上に置く =================
+// 床は認識できないので、「スマホは床から arHeight の高さにある」とみなして床の位置を決める。
+// 足もとが画面の少し下（中央から下へ半分弱）に来るように置く。スマホが水平に近く、床が遠すぎるときは置かない
+const HEIGHT = S.arHeight ?? 1.2;
+const FLOOR_MIN = Math.sin(THREE.MathUtils.degToRad(20));  // 足もとを見下ろす角度の下限（高さ1.2mなら3.3m先まで）
+let placed = false;
+function placeOnFloor(force) {
+  camera.updateMatrixWorld();
+  const ray = new THREE.Vector3(0, -0.45, 0.5).unproject(camera).sub(camera.position).normalize();
   const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion);
   const up = new THREE.Vector3(0, 1, 0).applyQuaternion(camera.quaternion);
-  // 真下や真上を向いていても、体の向いているほうが分かるように、画面の上方向も使う
+  // 体の向いている方向。真下を向いていても分かるように、画面の上方向も使う
   const heading = Math.atan2(forward.x - up.x * forward.y, forward.z - up.z * forward.y);
-  const pitch = THREE.MathUtils.clamp(Math.asin(THREE.MathUtils.clamp(forward.y, -1, 1)), -1.1, 0.15);
-  const flat = Math.cos(pitch) * S.arDistance;
-  place.position.set(Math.sin(heading) * flat, Math.sin(pitch) * S.arDistance - 0.3 * size, Math.cos(heading) * flat);
-  place.rotation.y = heading + Math.PI;  // のとんの正面を、こちらに向ける
+  const ahead = new THREE.Vector3(Math.sin(heading), 0, Math.cos(heading));
+  let point;
+  if (-ray.y >= FLOOR_MIN) {
+    point = ray.multiplyScalar(HEIGHT / -ray.y);  // 画面のその点に写っている床
+    const front = point.dot(ahead);
+    if (front < 0.5) point.addScaledVector(ahead, 0.5 - front);  // 真下を向いているときも、少し前に置く
+  } else if (force) {
+    point = ray.multiplyScalar(S.arDistance);  // 傾きが分からないとき（パソコンなど）は、見ている先に浮かべる
+  } else {
+    return false;
+  }
+  place.position.copy(point);
+  place.rotation.y = Math.atan2(point.x, point.z) + Math.PI;  // のとんの正面を、こちらに向ける
+  place.visible = placed = true;
+  return true;
 }
-recall();
 
 // ================= スマホの傾き（のとんを部屋の同じ場所にとどめる） =================
-let tilt = null, placedByTilt = false;
+let tilt = null;
 const screenTurn = new THREE.Quaternion(), lookOut = new THREE.Quaternion(-Math.SQRT1_2, 0, 0, Math.SQRT1_2);
 const zAxis = new THREE.Vector3(0, 0, 1);
 function applyTilt() {
@@ -121,28 +153,41 @@ function applyTilt() {
   const turned = rad(window.screen.orientation?.angle ?? window.orientation ?? 0);
   camera.quaternion.setFromEuler(new THREE.Euler(rad(tilt.beta), rad(tilt.alpha), -rad(tilt.gamma), 'YXZ'))
     .multiply(lookOut).multiply(screenTurn.setFromAxisAngle(zAxis, -turned));
-  if (!placedByTilt) { recall(); placedByTilt = true; }
 }
 window.addEventListener('deviceorientation', event => { if (event.beta !== null) tilt = event; });
 
 // ================= 描く =================
 function onScreen(height) {  // のとんの足元から height の高さが、画面のどこか
   const p = place.localToWorld(new THREE.Vector3(noton.pos.x, height * noton.size, noton.pos.z)).project(camera);
-  return { x: (p.x + 1) / 2 * window.innerWidth, y: (1 - p.y) / 2 * window.innerHeight, seen: p.z < 1 };
+  return { x: (p.x + 1) / 2 * view.w, y: (1 - p.y) / 2 * view.h, seen: p.z < 1 };
+}
+
+function notice(text, seconds = 0) {  // 画面の上に案内を出す（秒数を書かなければ、出したまま）
+  hint.textContent = text;
+  hint.hidden = false;
+  clearTimeout(notice.timer);
+  if (seconds) notice.timer = setTimeout(() => { hint.hidden = true; }, seconds * 1000);
+}
+
+function appear() {  // 床に置けたら、あいさつして使い方を出す
+  noton.greet();
+  notice('のとんをタップするとあいさつします。2本指で大きさが変わります。見失ったら、床を写して「のとんをここに呼ぶ」', 8);
 }
 
 function render() {
+  fit();  // 画面を回した・大きさが変わったときは、ここで合わせ直す
   applyTilt();
+  if (!placed && tilt && placeOnFloor(false)) appear();  // 床が写ったら、そこに出す
   camera.updateMatrixWorld();
   place.updateMatrixWorld();
   renderer.render(scene, camera);
   const head = onScreen(0.45 + noton.lift);
-  bubble.hidden = !noton.speech || !head.seen;
+  bubble.hidden = !place.visible || !noton.speech || !head.seen;
   if (!bubble.hidden) {
-    bubble.textContent = noton.speech;
+    if (bubble.textContent !== noton.speech) bubble.textContent = noton.speech;
     const w = bubble.offsetWidth, h = bubble.offsetHeight;
     bubble.style.transform =
-      `translate(${THREE.MathUtils.clamp(head.x - w / 2, 4, window.innerWidth - w - 4)}px, ${Math.max(head.y - h - 6, 4)}px)`;
+      `translate(${THREE.MathUtils.clamp(head.x - w / 2, 4, view.w - w - 4)}px, ${Math.max(head.y - h - 6, 4)}px)`;
   }
 }
 
@@ -164,14 +209,15 @@ canvas.addEventListener('pointermove', event => {
 function release(event) {
   fingers.delete(event.pointerId);
   if (fingers.size < 2) pinch = null;
-  if (event.type !== 'pointerup' || !tap || Math.hypot(event.clientX - tap[0], event.clientY - tap[1]) > 10) return;
+  if (event.type !== 'pointerup' || !tap || !place.visible) return;
+  if (Math.hypot(event.clientX - tap[0], event.clientY - tap[1]) > 10) return;
   const middle = onScreen(0.2);
   const tall = Math.abs(onScreen(0.4).y - onScreen(0).y);  // 画面上の背の高さ
   if (middle.seen && Math.hypot(event.clientX - middle.x, event.clientY - middle.y) < Math.max(44, tall * 0.6)) noton.greet();
 }
 canvas.addEventListener('pointerup', release);
 canvas.addEventListener('pointercancel', release);
-document.addEventListener('gesturestart', event => event.preventDefault());  // iPhoneの画面拡大を止める
+document.addEventListener('gesturestart', event => event.preventDefault());  // iPhone・iPadの画面拡大を止める
 
 // ================= カメラを起動 =================
 let running = false;
@@ -184,7 +230,7 @@ function tick() {
 
 async function start() {
   startButton.disabled = true;
-  // iPhoneは傾きの使用にも許可が要る。ボタンを押した直後に尋ねる必要がある
+  // iPhone・iPadは傾きの使用にも許可が要る。ボタンを押した直後に尋ねる必要がある
   const askTilt = window.DeviceOrientationEvent?.requestPermission?.().catch(() => 'denied');
   try {
     if (!navigator.mediaDevices?.getUserMedia) throw new Error('no camera api');
@@ -197,22 +243,31 @@ async function start() {
     message.textContent = 'カメラを起動できませんでした。ブラウザの設定でカメラを許可してから、開き直してください。';
     return;
   }
-  await askTilt;
+  await askTilt;  // 「許可しない」と、傾きの部品がない端末（パソコン）は、どちらも denied になるので区別しない
   $('start').hidden = true;
-  $('hint').hidden = false;
   $('recall').hidden = false;
-  setTimeout(() => { $('hint').hidden = true; }, 7000);
-  placedByTilt = false;
+  fit();
+  notice('床を写してください。床の上に、のとんがあらわれます');
+  // 傾きが届かないときは、見ている先に浮かべて、画面に付いて動くことを知らせる
+  setTimeout(() => {
+    if (tilt) return;
+    placeOnFloor(true);
+    notice('傾きが使えないため、のとんは画面の同じ位置に出ます。スマホ・iPadなら、ページを開き直して「動作と方向」を許可すると、床の上にとどまります', 10);
+  }, 2000);
   running = true;
   timeSource.getDelta();
   renderer.setAnimationLoop(tick);
 }
 startButton.addEventListener('click', start);
-$('recall').addEventListener('click', recall);
+$('recall').addEventListener('click', () => {
+  if (placeOnFloor(!tilt)) { noton.greet(); clearTimeout(notice.timer); hint.hidden = true; return; }
+  notice('床が写るように、カメラを少し下に向けてから押してください', 4);
+});
 startButton.disabled = false;
 startButton.textContent = 'カメラを起動する';
 // 動作確認用
-window.notonAR = { noton, camera, place, tick, render, resize, onScreen, get running() { return running; } };
+window.notonAR = { noton, camera, place, view, tick, render, resize, placeOnFloor, onScreen,
+  get placed() { return placed; }, get running() { return running; } };
 </script>
 </body>
 </html>
