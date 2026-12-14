@@ -64,7 +64,10 @@ export async function createNoton({ S, places, area, obstacles = [], start = [0,
   const pos = new THREE.Vector3(start[0], 0, start[1]);
   let yaw = 0, targetYaw = 0, mode = 'idle', timer = 0, length = 0.6, speed = 0;
   let goal = null, playing = null, lastPlace = null, actsLeft = 0, lastAct = '';
-  let now = 0, speech = '', speechUntil = 0, status = 'いま：ひと休み中';
+  let now = 0, speech = '', speechUntil = -99, status = 'いま：ひと休み中';
+  const talkGap = S.talkGap ?? [4, 6.5], talkTime = S.talkTime ?? 2.4;
+  let nextTalk = between(...talkGap), recent = [];  // 次に話す時刻と、最近言ったこと
+  let reach = 1;  // 歩く範囲の倍率（カメラのページで、傾きが使えないときに縮める）
   const seconds = name => actions[name].getClip().duration * (TIMES[name] ?? 1) / S.tempo;
 
   function play(name, fade = 0.25) {
@@ -81,9 +84,20 @@ export async function createNoton({ S, places, area, obstacles = [], start = [0,
     return Math.abs(diff);
   }
 
-  function say(lines) {
-    speech = pick(lines);
-    speechUntil = now + 2.8;
+  // 話し終えてから talkGap の最短の秒数がたつまでは、次を話さない（タップされたときは別）
+  function say(lines, force = false) {
+    if (!lines?.length || (!force && now < speechUntil + talkGap[0])) return;
+    const fresh = lines.filter(line => !recent.includes(line));  // 最近言ったことは、なるべく言わない
+    speech = pick(fresh.length ? fresh : lines);
+    recent = [speech, ...recent].slice(0, 4);
+    speechUntil = now + talkTime;
+    nextTalk = speechUntil + between(...talkGap);
+  }
+
+  function chatter() {  // 話し終えてから talkGap の範囲の秒数がたっても黙っていたら、いまの様子に合ったことを話す
+    const own = (mode === 'move' ? S.walkLines : goal?.place.lines) ?? [];
+    const lines = own.length && Math.random() < 0.5 ? own : S.chatLines ?? [];
+    say(lines.length ? lines : own);
   }
 
   function begin(nextMode, duration = 0) {
@@ -94,10 +108,10 @@ export async function createNoton({ S, places, area, obstacles = [], start = [0,
 
   function freeSpot() {
     for (let i = 0; i < 50; i++) {
-      const p = new THREE.Vector3(between(...area.x), 0, between(...area.z));
-      if (p.length() < area.radius && obstacles.every(([x, z, r]) => Math.hypot(p.x - x, p.z - z) > r + 0.03)) return p;
+      const p = new THREE.Vector3(between(...area.x) * reach, 0, between(...area.z) * reach);
+      if (p.length() < area.radius * reach && obstacles.every(([x, z, r]) => Math.hypot(p.x - x, p.z - z) > r + 0.03)) return p;
     }
-    return new THREE.Vector3(start[0], 0, start[1]);
+    return new THREE.Vector3(start[0] * reach, 0, start[1] * reach);
   }
 
   function decide() {  // weight が大きい場所ほど選ばれる。同じ場所は続けて選ばない
@@ -105,14 +119,14 @@ export async function createNoton({ S, places, area, obstacles = [], start = [0,
     let roll = Math.random() * choices.reduce((sum, place) => sum + place.weight, 0);
     const place = choices.find(candidate => (roll -= candidate.weight) < 0) ?? choices[0];
     lastPlace = place;
-    goal = { place, at: place.at ? new THREE.Vector3(place.at[0], 0, place.at[1]) : freeSpot() };
+    goal = { place, at: place.at ? new THREE.Vector3(place.at[0] * reach, 0, place.at[1] * reach) : freeSpot() };
     const dice = Math.random();
     const [clip, gaitSpeed, how] = GAITS[dice < S.runChance ? 'run' : dice < S.runChance + S.skipChance ? 'skip' : 'walk'];
     speed = gaitSpeed;
     begin('move');
     play(clip);
     status = `いま：${place.at ? place.name + 'へ' : 'ぶらぶら'}${how}います`;
-    if (Math.random() < 0.2) say(S.walkLines);
+    if (Math.random() < S.talkChance) say(S.walkLines);
   }
 
   function walkToGoal(dt) {
@@ -134,7 +148,7 @@ export async function createNoton({ S, places, area, obstacles = [], start = [0,
       const d = Math.hypot(pos.x - x, pos.z - z);
       if (d > 0 && d < r) pos.set(x + (pos.x - x) / d * r, 0, z + (pos.z - z) / d * r);
     }
-    if (pos.length() > area.radius) pos.setLength(area.radius);
+    if (pos.length() > area.radius * reach) pos.setLength(area.radius * reach);
   }
 
   function arrive() {
@@ -162,17 +176,18 @@ export async function createNoton({ S, places, area, obstacles = [], start = [0,
     status = 'いま：ひと休み中';
   }
 
-  function greet() {
+  function greet(lines = S.tapLines) {  // lines に [] を渡すと、話さずに手をふるだけ
     const name = pick(['wave', 'jump', 'bow', 'banzai']);
     begin('greet', seconds(name));
     play(name, 0.15);
-    say(S.tapLines);
+    say(lines, true);
     status = 'いま：あいさつしています';
   }
 
   function update(dt) {
     now += dt;
     timer += dt;
+    if (now >= nextTalk && mode !== 'greet') chatter();
     if (mode === 'move') walkToGoal(dt);
     else if (mode === 'face') { if (turn(targetYaw, dt, 12) < 0.15 || timer > 1) act(); }
     else if (mode === 'act') {
@@ -192,6 +207,8 @@ export async function createNoton({ S, places, area, obstacles = [], start = [0,
   return {
     object, pos, update, greet,
     setSize: k => hero.scale.setScalar(k),  // 歩く範囲はそのままで、体の大きさだけを変える
+    setReach: k => { reach = k; },          // 体の大きさはそのままで、歩く範囲だけを k 倍にする
+    warp: () => { pos.set(start[0] * reach, 0, start[1] * reach); rest(); },  // 最初の位置へ戻す（呼ばれたとき）
     get size() { return hero.scale.x; },
     get lift() { return body.position.y; },
     get speech() { return now < speechUntil ? speech : ''; },

@@ -30,14 +30,17 @@
   footer a { display: inline-block; margin: 0 4px; color: #1f3a5f; border: 1px solid #1f3a5f; border-radius: 999px;
              padding: 8px 16px; text-decoration: none; }
   footer a.main { color: #fff; background: #c4562f; border-color: #c4562f; }
+  #talk { position: absolute; z-index: 2; right: 12px; bottom: 12px; }
 </style>
+<link rel="stylesheet" href="chat.css">
 </head>
 <body>
 <header>
   <h1>のとん おさんぽ</h1>
   <p>何もしなくても動きます。<br>のとんをタップすると、あいさつします</p>
 </header>
-<main id="stage"><div id="bubble" hidden></div></main>
+<main id="stage"><div id="bubble" hidden></div>
+  <button id="talk" class="talk-button" type="button">のとんと話す</button></main>
 <footer>
   <span id="status">読み込み中…</span>
   <a class="main" href="ar.html">カメラで呼ぶ</a><a href="index.html">ボタンで動かす</a>
@@ -46,10 +49,15 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { createNoton, loadSettings } from './noton.js';
+import { setupChat } from './chat.js';
 
 const stage = document.getElementById('stage');
 const bubble = document.getElementById('bubble');
 const statusLine = document.getElementById('status');
+
+// のとんと話す（中身は chat.js）。のとんを読み込んだら、話しはじめに手をふる
+let wave = () => {};
+const chat = setupChat({ openers: [document.getElementById('talk')], onOpen: () => wave() });
 const fail = message => error => { statusLine.textContent = message; throw error; };
 const S = await loadSettings().catch(fail('free-settings.js の書き方に誤りがあります'));
 
@@ -120,10 +128,23 @@ const noton = await createNoton({
   viewerYaw: pos => Math.atan2(camera.position.x - pos.x, camera.position.z - pos.z),
 }).catch(fail('読み込めませんでした。PCで見る.cmd から開いてください'));
 scene.add(noton.object);
+wave = () => noton.greet([]);
+noton.greet(S.introLines);  // ページを開いたら、まず自己紹介
 
 function onScreen(height) {  // のとんの足元から height の高さが、画面のどこか
   const p = new THREE.Vector3(noton.pos.x, height, noton.pos.z).project(camera);
   return [(p.x + 1) / 2 * stage.clientWidth, (1 - p.y) / 2 * stage.clientHeight];
+}
+
+// のとんと話している間は、島の絵を上へずらして、のとんを窓の上に見せる
+let lift = 0;
+function slide(dt) {
+  const w = stage.clientWidth, h = stage.clientHeight;
+  const room = chat.top - stage.getBoundingClientRect().top;  // 窓より上に見えている、島の高さ
+  const goal = chat.isOpen ? THREE.MathUtils.clamp((h - room) / 2, 0, h) : 0;
+  lift = Math.abs(goal - lift) < 0.5 ? goal : lift + (goal - lift) * (1 - Math.exp(-dt * 8));
+  if (lift) camera.setViewOffset(w, h, 0, lift, w, h);
+  else if (camera.view?.enabled) camera.clearViewOffset();
 }
 
 function render(dt) {
@@ -133,10 +154,11 @@ function render(dt) {
   controls.target.add(follow);
   camera.position.add(follow);
   controls.update();
+  slide(dt);
   renderer.render(scene, camera);
   if (statusLine.textContent !== noton.status) statusLine.textContent = noton.status;
-  bubble.hidden = !noton.speech;
-  if (noton.speech) {
+  bubble.hidden = chat.isOpen || !noton.speech;  // 話している間は、ふきだしを出さない
+  if (!bubble.hidden) {
     bubble.textContent = noton.speech;
     const [x, y] = onScreen(0.45 + noton.lift);
     const w = bubble.offsetWidth, h = bubble.offsetHeight;
@@ -164,7 +186,7 @@ renderer.setAnimationLoop(() => {
   render(dt);
 });
 // 動作確認用（時間を早送りできる）
-window.osanpo = { update: noton.update, render, get state() { return noton.state; } };
+window.osanpo = { noton, chat, update: noton.update, render, get state() { return noton.state; } };
 </script>
 </body>
 </html>

@@ -32,32 +32,55 @@
   #hint { position: fixed; z-index: 3; left: 12px; right: 12px; top: calc(12px + env(safe-area-inset-top)); padding: 8px;
           border-radius: 8px; background: rgba(0, 0, 0, .55); color: #fff; font-size: 13px; text-align: center;
           line-height: 1.6; max-width: 34em; margin: 0 auto; }
-  #recall { position: fixed; z-index: 3; left: 50%; bottom: calc(20px + env(safe-area-inset-bottom));
-            transform: translateX(-50%); white-space: nowrap; }
+  #actions { position: fixed; z-index: 3; left: 0; right: 0; bottom: calc(20px + env(safe-area-inset-bottom));
+             display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 8px; padding: 0 12px;
+             pointer-events: none; }
+  #actions button { pointer-events: auto; white-space: nowrap; }
+  #recall { padding: 12px 20px; }
+  body.chatting #hint, body.chatting #actions { visibility: hidden; }  /* のとんと話している間は隠す */
+  #pointer { position: fixed; left: 0; top: 0; z-index: 2; width: 48px; height: 48px; pointer-events: none; }
+  #pointer svg { display: block; }
 </style>
+<link rel="stylesheet" href="chat.css">
 </head>
 <body>
 <video id="camera" playsinline muted autoplay></video>
 <div id="layer"></div>
 <div id="bubble" hidden></div>
+<!-- のとんが画面の外にいるとき、いる方向を指す矢印 -->
+<div id="pointer" hidden><svg viewBox="-24 -24 48 48" width="48" height="48" aria-hidden="true">
+  <circle r="21" fill="#fff" stroke="#1f3a5f" stroke-width="2"/><path d="M-8 -10 L12 0 L-8 10 L-3 0 Z" fill="#c4562f"/></svg></div>
 <div id="start">
   <h1>のとんAR</h1>
   <p>ボタンを押して床を写すと、<br>のとんがあらわれて動き回ります。</p>
   <button id="startButton" type="button" disabled>読み込み中…</button>
   <p class="note" id="message">カメラの映像は、この端末の画面に映すだけで、送ったり保存したりしません。
     LINEやInstagramの中で開くと動かないことがあります。SafariかChromeで開いてください。</p>
+  <p><button id="talkStart" class="talk-button" type="button">カメラを使わずに、のとんと話す</button></p>
   <p><a href="free.html">カメラを使わずに、島で遊ぶ</a></p>
 </div>
 <div id="hint" hidden></div>
-<button id="recall" type="button" hidden>のとんをここに呼ぶ</button>
+<div id="actions" hidden>
+  <button id="recall" type="button">のとんをここに呼ぶ</button>
+  <button id="talk" class="talk-button" type="button">のとんと話す</button>
+</div>
 
 <script type="module">
 import * as THREE from 'three';
 import { createNoton, loadSettings } from './noton.js';
+import { setupChat } from './chat.js';
 
 const $ = id => document.getElementById(id);
-const video = $('camera'), layer = $('layer'), bubble = $('bubble'), hint = $('hint');
+const video = $('camera'), layer = $('layer'), bubble = $('bubble'), hint = $('hint'), pointer = $('pointer');
 const startButton = $('startButton'), message = $('message');
+
+// ================= のとんと話す（中身は chat.js。のとんの読み込みより先に用意して、すぐ話せるようにする） =================
+let wave = () => {};  // のとんが出ていれば、話しはじめに手をふる（下で、のとんを読み込んだら入れる）
+const chat = setupChat({
+  openers: [$('talk'), $('talkStart')],
+  onOpen: () => { document.body.classList.add('chatting'); wave(); },
+  onClose: () => document.body.classList.remove('chatting'),
+});
 const fail = text => error => { startButton.hidden = true; message.textContent = text; throw error; };
 const S = await loadSettings().catch(fail('free-settings.js の書き方に誤りがあります'));
 
@@ -93,17 +116,19 @@ const place = new THREE.Group();  // のとんが歩き回る場所（床の上�
 place.visible = false;            // 床の位置が決まるまでは出さない
 scene.add(place);
 let size = 1;                     // のとんの大きさ（1=高さ40cm）
+const R = S.arRange ?? { side: 0.45, back: 1.1, front: 0.25 };  // 歩き回る範囲（最初に出た所から）
 const noton = await createNoton({
   S,
   places: S.arPlaces,
-  area: { x: [-0.2, 0.2], z: [-0.45, 0.15], radius: 0.5 },  // 縦持ちの画面からはみ出さない幅
-  start: [0, 0.1],
+  area: { x: [-R.side, R.side], z: [-R.back, R.front], radius: Math.hypot(R.side, R.back) },
+  start: [0, 0.05],
   viewerYaw: pos => {  // スマホのある方向（歩き回る場所から見た角度）
     const eye = place.worldToLocal(camera.position.clone());
     return Math.atan2(eye.x - pos.x, eye.z - pos.z);
   },
 }).catch(fail('読み込めませんでした。通信を確かめて、開き直してください'));
 place.add(noton.object);
+wave = () => noton.greet([]);
 
 // 小さくするときは歩く範囲も一緒に縮める。大きくするときは、画面の外に出ないように範囲はそのまま
 function resize(next) {
@@ -169,9 +194,42 @@ function notice(text, seconds = 0) {  // 画面の上に案内を出す（秒数
   if (seconds) notice.timer = setTimeout(() => { hint.hidden = true; }, seconds * 1000);
 }
 
-function appear() {  // 床に置けたら、あいさつして使い方を出す
-  noton.greet();
-  notice('のとんをタップするとあいさつします。2本指で大きさが変わります。見失ったら、床を写して「のとんをここに呼ぶ」', 8);
+function appear() {  // 床に置けたら、まんなかに出して、あいさつして使い方を出す
+  noton.warp();
+  noton.greet(S.introLines);
+  notice('のとんをタップするとあいさつします。2本指で大きさが変わります。画面の外に出たら、矢印の方へスマホを向けてください', 8);
+}
+
+// のとんが画面の外にいるとき、画面の端のどこに矢印を出すか（画面の中にいれば null）
+function offScreen() {
+  const p = place.localToWorld(new THREE.Vector3(noton.pos.x, 0.2 * noton.size, noton.pos.z));  // おなかのあたり
+  const ndc = p.clone().project(camera);
+  const v = p.applyMatrix4(camera.matrixWorldInverse);  // カメラから見た位置（z が負なら前にある）
+  if (v.z < 0 && Math.abs(ndc.x) <= 1 && Math.abs(ndc.y) <= 1) return null;
+  let dx = v.x, dy = -v.y;  // 画面の上で、のとんのいる向き（下向きが正）。後ろにいても、左右どちらかは分かる
+  if (Math.hypot(dx, dy) < 1e-6) dy = 1;
+  // 案内やボタンにかぶらない余白（下は、ボタンの段の上まで。小さい画面ではボタンが2段になる）
+  const row = $('actions'), top = 56, side = 34;
+  const bottom = (row.hidden ? 66 : view.h - row.getBoundingClientRect().top) + 30;
+  const cx = view.w / 2, cy = (top + view.h - bottom) / 2;
+  const t = Math.min((view.w / 2 - side) / Math.max(Math.abs(dx), 1e-9), ((view.h - top - bottom) / 2) / Math.max(Math.abs(dy), 1e-9));
+  return { x: cx + dx * t, y: cy + dy * t, angle: Math.atan2(dy, dx) };
+}
+
+// のとんと話している間は、カメラ映像と3Dを同じだけ上へずらして、のとんを窓の上に見せる（床との位置関係はそのまま）
+let lift = 0, liftGoal = 0, wasTalking = false;
+function aim() {
+  const room = chat.top, body = onScreen(0.2);  // 窓より上の高さと、いまの、のとんのおなかの位置
+  if (!body.seen) return;
+  if (wasTalking && body.y > room * 0.15 && body.y < room * 0.85) return;  // 見えている間は、ずらし直さない
+  liftGoal = THREE.MathUtils.clamp(body.y + lift - room / 2, 0, Math.max(0, view.h - room));
+}
+function slide(dt) {
+  const goal = chat.isOpen ? liftGoal : 0;
+  lift = Math.abs(goal - lift) < 0.5 ? goal : lift + (goal - lift) * (1 - Math.exp(-dt * 8));
+  video.style.transform = lift ? `translateY(${-lift}px)` : '';
+  if (lift) camera.setViewOffset(view.w, view.h, 0, lift, view.w, view.h);
+  else if (camera.view?.enabled) camera.clearViewOffset();
 }
 
 function render() {
@@ -180,14 +238,22 @@ function render() {
   if (!placed && tilt && placeOnFloor(false)) appear();  // 床が写ったら、そこに出す
   camera.updateMatrixWorld();
   place.updateMatrixWorld();
+  if (chat.isOpen && place.visible) aim();
+  wasTalking = chat.isOpen;
   renderer.render(scene, camera);
+  const away = place.visible ? offScreen() : null;
+  pointer.hidden = !away || chat.isOpen;  // 話している間は、矢印とふきだしを出さない
+  if (!pointer.hidden) pointer.style.transform = `translate(${away.x - 24}px, ${away.y - 24}px) rotate(${away.angle}rad)`;
   const head = onScreen(0.45 + noton.lift);
-  bubble.hidden = !place.visible || !noton.speech || !head.seen;
+  bubble.hidden = chat.isOpen || !place.visible || !noton.speech || (!away && !head.seen);
   if (!bubble.hidden) {
     if (bubble.textContent !== noton.speech) bubble.textContent = noton.speech;
     const w = bubble.offsetWidth, h = bubble.offsetHeight;
-    bubble.style.transform =
-      `translate(${THREE.MathUtils.clamp(head.x - w / 2, 4, view.w - w - 4)}px, ${Math.max(head.y - h - 6, 4)}px)`;
+    // 画面の中なら頭の上、外なら矢印のそば（上に入らなければ下）に出す
+    let [x, bottom] = away ? [away.x, away.y - 28] : [head.x, head.y - 6];
+    if (away && bottom - h < 4) bottom = away.y + 28 + h;
+    bubble.style.transform = `translate(${THREE.MathUtils.clamp(x - w / 2, 4, view.w - w - 4)}px, ` +
+      `${THREE.MathUtils.clamp(bottom - h, 4, view.h - h - 4)}px)`;
   }
 }
 
@@ -225,6 +291,7 @@ const timeSource = new THREE.Clock();
 function tick() {
   const dt = Math.min(timeSource.getDelta(), 0.05);
   noton.update(dt);
+  slide(dt);
   render();
 }
 
@@ -245,13 +312,15 @@ async function start() {
   }
   await askTilt;  // 「許可しない」と、傾きの部品がない端末（パソコン）は、どちらも denied になるので区別しない
   $('start').hidden = true;
-  $('recall').hidden = false;
+  $('actions').hidden = false;
   fit();
   notice('床を写してください。床の上に、のとんがあらわれます');
   // 傾きが届かないときは、見ている先に浮かべて、画面に付いて動くことを知らせる
   setTimeout(() => {
     if (tilt) return;
+    noton.setReach(0.4);  // スマホを向けて追いかけられないので、画面の外へ出ないように、歩く範囲を4割にする
     placeOnFloor(true);
+    noton.warp();
     notice('傾きが使えないため、のとんは画面の同じ位置に出ます。スマホ・iPadなら、ページを開き直して「動作と方向」を許可すると、床の上にとどまります', 10);
   }, 2000);
   running = true;
@@ -260,13 +329,13 @@ async function start() {
 }
 startButton.addEventListener('click', start);
 $('recall').addEventListener('click', () => {
-  if (placeOnFloor(!tilt)) { noton.greet(); clearTimeout(notice.timer); hint.hidden = true; return; }
+  if (placeOnFloor(!tilt)) { noton.warp(); noton.greet(); clearTimeout(notice.timer); hint.hidden = true; return; }
   notice('床が写るように、カメラを少し下に向けてから押してください', 4);
 });
 startButton.disabled = false;
 startButton.textContent = 'カメラを起動する';
 // 動作確認用
-window.notonAR = { noton, camera, place, view, tick, render, resize, placeOnFloor, onScreen,
+window.notonAR = { noton, chat, camera, place, view, tick, render, resize, placeOnFloor, onScreen,
   get placed() { return placed; }, get running() { return running; } };
 </script>
 </body>
